@@ -239,7 +239,7 @@ export function createDenoBackend() {
             const normalizedArgs = args.map((arg, idx) => {
               const type = definition.args?.[idx];
               if (type && isPointerLikeType(type)) {
-                return arg === null ? 0n : DenoGlobal.UnsafePointer.of(arg);
+                 return arg === null ? 0n : BigInt(DenoGlobal.UnsafePointer.value(arg));
               }
               return arg;
             });
