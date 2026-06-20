@@ -161,15 +161,19 @@ export function createDenoBackend() {
     if (typeof arg === "bigint") return arg;
     if (typeof arg === "number") return toSafeBigIntPointer(arg);
 
-    if (typeof arg === "object" && "pointer" in arg) {
-      return BigInt(DenoGlobal.UnsafePointer.value(arg));
+    if (typeof arg === "object" && arg !== null) {
+      if ("pointer" in arg) {
+        return BigInt(DenoGlobal.UnsafePointer.value(arg));
+      }
+      if (ArrayBuffer.isView(arg) || arg instanceof ArrayBuffer) {
+        return BigInt(DenoGlobal.UnsafePointer.value(DenoGlobal.UnsafePointer.of(arg)));
+      }
+      try {
+        return BigInt(DenoGlobal.UnsafePointer.value(arg));
+      } catch {}
     }
 
-    try {
-      return BigInt(DenoGlobal.UnsafePointer.value(DenoGlobal.UnsafePointer.of(arg)));
-    } catch {
-      return 0n;
-    }
+    return 0n;
   }
 
   return {
@@ -202,7 +206,9 @@ export function createDenoBackend() {
 
                 if (type && isPointerLikeType(type)) {
                   if (arg == null) return null;
-                  return DenoGlobal.UnsafePointer.create(unwrapToBigInt(arg));
+                  const ptrValue = unwrapToBigInt(arg);
+                  if (ptrValue === 0n) return null;
+                  return DenoGlobal.UnsafePointer.create(ptrValue);
                 }
 
                 if (type === FFIType.bool) {
@@ -215,7 +221,11 @@ export function createDenoBackend() {
               const result = symbolFn(...normalizedArgs);
 
               if (definition.returns && isPointerLikeType(definition.returns)) {
-                return result === null ? 0n : BigInt(DenoGlobal.UnsafePointer.value(result));
+                if (result === null) return 0n;
+                if (typeof result === "object" && result !== null) {
+                  return BigInt(DenoGlobal.UnsafePointer.value(result));
+                }
+                return result;
               }
               return result;
             },
@@ -239,15 +249,22 @@ export function createDenoBackend() {
             const normalizedArgs = args.map((arg, idx) => {
               const type = definition.args?.[idx];
               if (type && isPointerLikeType(type)) {
-                return arg === null ? 0n : DenoGlobal.UnsafePointer.of(arg);
+                if (arg === null) return 0n;
+                if (typeof arg === "object" && arg !== null) {
+                  return BigInt(DenoGlobal.UnsafePointer.value(arg));
+                }
+                if (typeof arg === "number") return toSafeBigIntPointer(arg);
+                if (typeof arg === "bigint") return arg;
               }
               return arg;
             });
             return callback(...normalizedArgs);
           });
 
+          // Extract the pointer value from the callback object
+          const callbackPtr = BigInt(DenoGlobal.UnsafePointer.value(denoCallback));
           const raw = {
-            ptr: denoCallback,
+            ptr: callbackPtr,
             threadsafe: definition.threadsafe ?? false,
             close() {
               denoCallback.close();
@@ -272,8 +289,17 @@ export function createDenoBackend() {
       };
     },
     ptr(value) {
+      if (value == null) return 0n;
+      if (typeof value === "bigint") return value;
+      if (typeof value === "number") return toSafeBigIntPointer(value);
+
       const buffer = ArrayBuffer.isView(value) ? value.buffer : value;
       const offset = ArrayBuffer.isView(value) ? value.byteOffset : 0;
+
+      if (!(buffer instanceof ArrayBuffer)) {
+        return 0n;
+      }
+
       const basePointer = DenoGlobal.UnsafePointer.of(buffer);
       if (basePointer === null) return 0n;
 
